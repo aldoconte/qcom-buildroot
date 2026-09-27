@@ -16,11 +16,14 @@ top-level makefile and subdirectory.
 |----------|-----|-------|----------|
 | Lemans | QCS9100 | Qualcomm IQ-9075 EVK | `lemans.mk` |
 | Kodiak | QCM6490 | Qualcomm RB3 Gen2 | `kodiak.mk` |
+| Monaco | QCS8275 | Arduino VENTUNO Q | `monaco.mk` |
 
 Files shared by the Qualcomm platforms (SWIV tool, UKI stub, qrtr-ns and
 tqftpserv init scripts) live in `qcom/`.
 
 ## Quick start
+
+IQ-9075 EVK (Lemans):
 
 ```sh
 # Build everything
@@ -35,11 +38,23 @@ make -f lemans.mk flash-bootimage  # bootloader chain (first-time / after TF-A c
 make -f lemans.mk flash-uki        # EFI partition only (kernel/initramfs iteration)
 ```
 
-## Firmware blobs
+Arduino VENTUNO Q (Monaco):
 
-Both `flash-bootimage` and `flash-uki` need Qualcomm-proprietary firmware
-binaries (XBL, AOP, firehose programmer, GPT tables, rawprogram XMLs).
-These are resolved in priority order:
+```sh
+make -f monaco.mk all              # bl2.elf + fip.elf (boot chain), efi.bin (kernel + rootfs)
+make -f monaco.mk tz-qti-sign      # tz.mbn: QTI-signed BL2 (needs QTI remote signing access)
+
+# Flash with the board in EDL mode; the eMMC firehose programmer goes in
+# monaco/input/ (see monaco/input/README.md)
+make -f monaco.mk flash-bootimage  # tz_a/tz_b + uefi_a/uefi_b
+make -f monaco.mk flash-uki        # efi partition only
+```
+
+## Firmware blobs (IQ-9075 EVK, RB3 Gen2)
+
+On the IQ-9075 EVK and the RB3 Gen2 both `flash-bootimage` and `flash-uki`
+need Qualcomm-proprietary firmware binaries (XBL, AOP, firehose programmer,
+GPT tables, rawprogram XMLs). These are resolved in priority order:
 
 1. `{platform}/input/` — manually placed files
 2. Yocto deploy directory — if `make yocto` has been run

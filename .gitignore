@@ -29,3 +29,8 @@ pi3.cfg
 /yocto/
 /bitbake/
 __pycache__/
+# monaco.mk outputs and board inputs (see monaco/*/README.md)
+/monaco/input/*
+!/monaco/input/README.md
+/monaco/output/*
+!/monaco/output/README.md
