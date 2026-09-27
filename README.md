@@ -92,8 +92,8 @@ build host, and needs an x86_64 host with `libc++1`, `libc++abi1` and
 
 HTML documentation for each platform is in `docs/`. Open `docs/index.html` as the
 landing page: a board portal that links to each platform's self-contained deck
-(`docs/lemans/` and `docs/kodiak/`), covering overview, quick start, and the
-build/flash/boot deep dive per board.
+(`docs/lemans/`, `docs/kodiak/` and `docs/monaco/`), covering overview, quick
+start, and the build/flash/boot deep dive per board.
 
 ## Further reading
 
