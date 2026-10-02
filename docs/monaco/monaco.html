@@ -323,14 +323,12 @@ qdl --storage emmc prog_firehose_ddr.elf write efi efi.bin</pre>
   </p>
   <ul>
     <li>interactive (the default): reserve a board, flash it once and open its
-      serial console; leaving the console releases the board. This mode runs
-      qdl with <code>--storage ufs</code> for now, so it does not work on this
-      eMMC board yet;</li>
+      serial console; leaving the console releases the board;</li>
     <li>flash-only: a one-shot LAVA job that flashes the board and boots it to a
       login prompt.</li>
   </ul>
-<pre>make flash-lava FLASH_LAVA_CONNECT=0        # 1: interactive, 0: flash-only
-make flash-lava-yocto FLASH_LAVA_CONNECT=0</pre>
+<pre>make flash-lava                            # asks
+make flash-lava-yocto FLASH_LAVA_CONNECT=0  # 1: interactive, 0: flash-only</pre>
   <p>
     LAVA runs qdl with rawprogram files, not partition names.
     <code>flash-lava</code> takes the sectors of the five partitions from

@@ -9,9 +9,8 @@
 #
 # monaco/lava/submit.sh replaces <ARTIFACT_URL> and <ARTIFACT_TOKEN> with the
 # upload's URL and token, so keep the job personal. qcom/lava/connect.sh
-# reads device_type and the qdl file lists from here for the interactive
-# session; it runs qdl with --storage ufs, so on this eMMC board use the
-# flash-only mode (FLASH_LAVA_CONNECT=0) until it takes the storage from here.
+# reads device_type, storage and the qdl file lists from here for the
+# interactive session.
 
 device_type: monaco-arduino-monza
 job_name: monaco-flash-lava-yocto
