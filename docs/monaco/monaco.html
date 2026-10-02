@@ -312,6 +312,36 @@ make flash-uki          # efi &lt;- efi.bin</pre>
     write uefi_a fip.elf write uefi_b fip.elf
 qdl --storage emmc prog_firehose_ddr.elf write efi efi.bin</pre>
 
+  <h3 id="flash-lava">On a LAVA lab board</h3>
+  <p>
+    <code>flash-lava</code> writes what <code>flash-bootimage</code> and
+    <code>flash-uki</code> write, and <code>flash-lava-yocto</code> what
+    <code>flash-yocto</code> writes, to a VENTUNO Q in the LAVA lab
+    (lava.infra.foundries.io, device type <code>monaco-arduino-monza</code>)
+    instead of one on USB. They package a qcomflash tarball, upload it and ask
+    how to flash:
+  </p>
+  <ul>
+    <li>interactive (the default): reserve a board, flash it once and open its
+      serial console; leaving the console releases the board. This mode runs
+      qdl with <code>--storage ufs</code> for now, so it does not work on this
+      eMMC board yet;</li>
+    <li>flash-only: a one-shot LAVA job that flashes the board and boots it to a
+      login prompt.</li>
+  </ul>
+<pre>make flash-lava FLASH_LAVA_CONNECT=0        # 1: interactive, 0: flash-only
+make flash-lava-yocto FLASH_LAVA_CONNECT=0</pre>
+  <p>
+    LAVA runs qdl with rawprogram files, not partition names.
+    <code>flash-lava</code> takes the sectors of the five partitions from
+    <code>FLASH_LAVA_LAYOUT</code>, the <code>rawprogram0.xml</code> of a complete
+    image of the board: by default the Yocto one from <code>make yocto</code>.
+    The board's stock image has the same layout, so its
+    <code>rawprogram0.xml</code> works too. A board with another layout needs
+    <code>flash-lava-yocto</code> first. The LAVA token and the other
+    requirements are in <code>kodiak/lava/README.md</code>.
+  </p>
+
   <h2 id="dsp">DSPs and audio</h2>
   <p>The rootfs carries:</p>
   <ul>

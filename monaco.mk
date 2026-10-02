@@ -47,6 +47,9 @@
 #   flash-uki      write efi.bin to efi
 #   yocto          the Yocto BSP image (meta-qcom-arduino, ventuno-q)
 #   flash-yocto    write the complete Yocto image to the eMMC
+#   flash-lava     flash-bootimage and flash-uki on a LAVA lab board
+#   flash-lava-yocto
+#                  flash-yocto on a LAVA lab board
 #   efi-kernel-only
 #                  efi.bin with this kernel for the Yocto rootfs
 #   clean          clean all components and monaco/output/
@@ -69,6 +72,13 @@
 #   FIREHOSE          eMMC firehose programmer used by the flash targets
 #                     (default: monaco/input/prog_firehose_ddr.elf)
 #   QDL, QDL_FLAGS    qdl binary and its options (default: --storage emmc)
+#   FLASH_LAVA_CONNECT
+#                     flash-lava*: 1 interactive, 0 flash-only (default: ask
+#                     on a terminal, else flash-only)
+#   FLASH_LAVA_JOB, FLASH_LAVA_YOCTO_JOB
+#                     the LAVA job definitions (default: monaco/lava/*.yaml)
+#   FLASH_LAVA_LAYOUT the rawprogram0.xml flash-lava takes the partition
+#                     sectors from (default: the Yocto image's)
 #   tz-qti-sign:      SECTOOLS, QTI_SIGN_DIR, SECURITY_PROFILE,
 #                     CASS_CAPABILITY, QTI_SIGN_SERVER_URL,
 #                     QTI_SIGN_SERVER_PORT (see the tz-qti-sign section)
@@ -213,6 +223,10 @@ help:
 	@echo "  flash-uki      write efi.bin over qdl (board in EDL)"
 	@echo "  yocto          the Yocto BSP image (meta-qcom-arduino, ventuno-q)"
 	@echo "  flash-yocto    write the complete Yocto image over qdl (board in EDL)"
+	@echo "  flash-lava     flash-bootimage and flash-uki on a LAVA lab board"
+	@echo "                 (asks: interactive with the serial console, or flash-only)"
+	@echo "  flash-lava-yocto"
+	@echo "                 flash-yocto on a LAVA lab board"
 	@echo "  efi-kernel-only"
 	@echo "                 monaco/output/efi.bin with this kernel for the Yocto rootfs"
 	@echo "  clean          clean all components and monaco/output/"
@@ -222,7 +236,8 @@ help:
 	@echo "  matching *-clean targets"
 	@echo ""
 	@echo "Variables: BUILD_ID TZ_IMAGE TF_A_FLAGS TF_A_DEBUG U_BOOT_CONFIGS"
-	@echo "  U_BOOT_SPL_CONFIG LINUX_DEFCONFIG LINUX_CMDLINE FIREHOSE QDL QDL_FLAGS;"
+	@echo "  U_BOOT_SPL_CONFIG LINUX_DEFCONFIG LINUX_CMDLINE FIREHOSE QDL QDL_FLAGS"
+	@echo "  FLASH_LAVA_CONNECT FLASH_LAVA_JOB FLASH_LAVA_YOCTO_JOB FLASH_LAVA_LAYOUT;"
 	@echo "  tz-qti-sign: SECTOOLS QTI_SIGN_DIR SECURITY_PROFILE CASS_CAPABILITY"
 	@echo "  QTI_SIGN_SERVER_URL QTI_SIGN_SERVER_PORT; yocto: KAS META_QCOM_ARDUINO_REV"
 
@@ -692,7 +707,8 @@ TZ_MBN     = $(firstword $(wildcard $(MONACO_OUT)/tz.mbn $(MONACO_IN)/$(TZ_INPUT
 
 .PHONY: flash-bootimage flash-uki
 
-flash-bootimage:
+# The inputs of flash-bootimage and flash-uki (and flash-lava).
+define check-loader
 	@[ -f "$(FIREHOSE)" ] || \
 		{ echo "ERROR: firehose programmer $(FIREHOSE) missing (see monaco/input/README.md)"; exit 1; }
 	@[ -n "$(TZ_MBN)" ] || \
@@ -703,15 +719,23 @@ flash-bootimage:
 		{ [ -n "$(call id-of,tz.mbn)" ] && \
 		  [ "$(call id-of,tz.mbn)" = "$(call id-of,$(UEFI_IMAGE))" ]; } || \
 		{ echo "ERROR: tz.mbn and $(UEFI_IMAGE) are from different builds (see $(BUILD_INFO))"; exit 1; }
+endef
+
+define check-kernel
+	@[ -f "$(FIREHOSE)" ] || \
+		{ echo "ERROR: firehose programmer $(FIREHOSE) missing (see monaco/input/README.md)"; exit 1; }
+	@[ -f $(MONACO_OUT)/efi.bin ] || \
+		{ echo "ERROR: monaco/output/efi.bin missing: run 'make uki' first"; exit 1; }
+endef
+
+flash-bootimage:
+	$(check-loader)
 	$(QDL) $(QDL_FLAGS) $(FIREHOSE) \
 		write tz_a $(TZ_MBN) write tz_b $(TZ_MBN) \
 		write uefi_a $(MONACO_OUT)/$(UEFI_IMAGE) write uefi_b $(MONACO_OUT)/$(UEFI_IMAGE)
 
 flash-uki:
-	@[ -f "$(FIREHOSE)" ] || \
-		{ echo "ERROR: firehose programmer $(FIREHOSE) missing (see monaco/input/README.md)"; exit 1; }
-	@[ -f $(MONACO_OUT)/efi.bin ] || \
-		{ echo "ERROR: monaco/output/efi.bin missing: run 'make uki' first"; exit 1; }
+	$(check-kernel)
 	$(QDL) $(QDL_FLAGS) $(FIREHOSE) write efi $(MONACO_OUT)/efi.bin
 
 ################################################################################
@@ -777,3 +801,71 @@ efi-kernel-only: linux | $(MONACO_OUT)
 
 yocto-clean:
 	rm -rf $(CURDIR)/yocto
+
+################################################################################
+# flash-lava, flash-lava-yocto: flash a board in the LAVA lab
+# (https://lava.infra.foundries.io, device type monaco-arduino-monza) instead
+# of one on USB
+#
+# LAVA fetches a flat qcomflash tarball over HTTP and runs qdl next to the
+# board (deploy to qdl, boot method qdl, storage emmc).
+#   flash-lava        writes what flash-bootimage and flash-uki write: tz_a,
+#                     tz_b, uefi_a, uefi_b and efi. LAVA passes qdl rawprogram
+#                     files, not partition names, so the tarball carries a
+#                     rawprogram0.xml for those partitions and an empty
+#                     patch0.xml. monaco/lava/rawprogram.py takes their
+#                     sectors from FLASH_LAVA_LAYOUT, the rawprogram0.xml of a
+#                     complete image with the board's eMMC layout (default:
+#                     the Yocto one, from 'make yocto'; the stock image has
+#                     the same layout).
+#   flash-lava-yocto  writes the complete Yocto image, as flash-yocto does.
+# monaco/lava/submit.sh then uploads the tarball and flashes a board, either
+# interactively (qcom/lava/connect.sh reserves a board, flashes it and opens
+# its serial console; leaving the console releases it) or with a one-shot
+# job that boots it to a login prompt (FLASH_LAVA_CONNECT=0, the default
+# without a terminal). The *-package targets only build the tarballs. See
+# kodiak/lava/README.md.
+################################################################################
+FLASH_LAVA_DIR            = $(MONACO_OUT)/flash-lava
+FLASH_LAVA_TARBALL        = $(MONACO_OUT)/monaco-flash.qcomflash.tar.gz
+FLASH_LAVA_YOCTO_TARBALL  = $(MONACO_OUT)/monaco-yocto.qcomflash.tar.gz
+FLASH_LAVA_JOB           ?= $(CURDIR)/monaco/lava/flash-lava.yaml
+FLASH_LAVA_YOCTO_JOB     ?= $(CURDIR)/monaco/lava/flash-lava-yocto.yaml
+FLASH_LAVA_LAYOUT        ?= $(YOCTO_FLASH)/rawprogram0.xml
+FLASH_LAVA_SUBMIT         = $(CURDIR)/monaco/lava/submit.sh
+
+# <partition>:<image>
+FLASH_LAVA_PARTS = \
+	tz_a:tz.mbn tz_b:tz.mbn \
+	uefi_a:$(UEFI_IMAGE) uefi_b:$(UEFI_IMAGE) \
+	efi:efi.bin
+
+.PHONY: flash-lava flash-lava-package flash-lava-yocto flash-lava-yocto-package
+
+flash-lava: flash-lava-package
+	$(FLASH_LAVA_SUBMIT) $(FLASH_LAVA_TARBALL) $(FLASH_LAVA_JOB)
+
+flash-lava-package:
+	$(check-loader)
+	$(check-kernel)
+	@[ -f "$(FLASH_LAVA_LAYOUT)" ] || \
+		{ echo "ERROR: eMMC layout $(FLASH_LAVA_LAYOUT) missing: run 'make yocto' or set FLASH_LAVA_LAYOUT"; exit 1; }
+	rm -rf $(FLASH_LAVA_DIR)
+	mkdir -p $(FLASH_LAVA_DIR)
+	cp $(FIREHOSE) $(FLASH_LAVA_DIR)/prog_firehose_ddr.elf
+	cp $(TZ_MBN) $(FLASH_LAVA_DIR)/tz.mbn
+	cp $(MONACO_OUT)/$(UEFI_IMAGE) $(MONACO_OUT)/efi.bin $(FLASH_LAVA_DIR)/
+	python3 $(CURDIR)/monaco/lava/rawprogram.py $(FLASH_LAVA_LAYOUT) \
+		$(FLASH_LAVA_DIR)/rawprogram0.xml $(FLASH_LAVA_PARTS)
+	printf '<?xml version="1.0" ?>\n<patches>\n</patches>\n' > $(FLASH_LAVA_DIR)/patch0.xml
+	tar -czf $(FLASH_LAVA_TARBALL) -C $(FLASH_LAVA_DIR) .
+	@echo "LAVA flash tarball: $(FLASH_LAVA_TARBALL)"
+
+flash-lava-yocto: flash-lava-yocto-package
+	$(FLASH_LAVA_SUBMIT) $(FLASH_LAVA_YOCTO_TARBALL) $(FLASH_LAVA_YOCTO_JOB)
+
+flash-lava-yocto-package: | $(MONACO_OUT)
+	@[ -f $(YOCTO_FLASH)/prog_firehose_ddr.elf ] && [ -f $(YOCTO_FLASH)/rootfs.img ] || \
+		{ echo "ERROR: $(YOCTO_FLASH) missing or incomplete: run 'make yocto' first"; exit 1; }
+	tar -czf $(FLASH_LAVA_YOCTO_TARBALL) -C $(YOCTO_FLASH) .
+	@echo "LAVA flash tarball: $(FLASH_LAVA_YOCTO_TARBALL)"
