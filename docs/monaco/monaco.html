@@ -101,30 +101,25 @@ make flash-bootimage TZ_IMAGE=u-boot-spl</pre>
 
   <h2 id="sources">Sources</h2>
   <p>
-    <code>monaco.xml</code> pins each tree to a revision that carries the Monaco
-    support under upstream review, plus patches not submitted yet that the board
-    needs:
+    <code>monaco.xml</code> takes Linux, TF-A and OP-TEE from their upstream
+    projects, and U-Boot from a tree with the VENTUNO Q series that is under
+    review:
   </p>
   <table class="rtd-table">
     <tr><th>Tree</th><th>Pinned revision</th><th>Build</th></tr>
-    <tr><td>TF-A</td><td>The Monaco series under review
-        (<a href="https://review.trustedfirmware.org/q/topic:qti-monaco">Gerrit topic qti-monaco</a>)
-        on the hoya CPUCP start series (Gerrit 54862/54863), and the SAIL
-        notification (Gerrit 54579). Not submitted yet: the VENTUNO Q reset fixes,
-        the Monaco clock back-end and RPMh data the ADSP needs, and the GPU SMMU
-        aperture the GPU needs.</td>
+    <tr><td>TF-A</td><td>TF-A master, with the Monaco SoC and VENTUNO Q (monza)
+        support. Not merged yet: the SAIL notification before a reset
+        (Gerrit 54579 and 56540), so <code>reboot</code> hangs after Linux prints
+        <code>reboot: Restarting system</code>; power-cycle the board.</td>
         <td><code>PLAT=monza SPD=opteed</code>, <code>bl2</code> and <code>fip</code> (<code>bl31</code> for SPL)</td></tr>
-    <tr><td>OP-TEE</td><td>Monaco platform support
-        (<a href="https://github.com/OP-TEE/optee_os/pull/8053">optee_os pull request 8053</a>).
-        Not submitted yet: the Monaco PAS clocks and the pseudo-TA that start the
-        DSPs.</td>
+    <tr><td>OP-TEE</td><td>OP-TEE master, with the Monaco platform, the PAS
+        clocks and the pseudo-TA that start the DSPs.</td>
         <td><code>PLATFORM=qcom-monaco</code>, log level 2 (prints the version)</td></tr>
     <tr><td>U-Boot</td><td>The VENTUNO Q series, respun after its review on the
         U-Boot list. Not submitted yet: the Monaco SPL patches.</td>
         <td><code>qcom_defconfig</code> + <code>tfa-optee.config</code> + <code>arduino-ventuno-q.config</code>;
         SPL: <code>qcom_monaco_spl_defconfig</code></td></tr>
-    <tr><td>Linux</td><td>linux-next with Monaco and VENTUNO Q patches not submitted
-        yet (see below).</td>
+    <tr><td>Linux</td><td>Mainline v7.4-rc6.</td>
         <td>arm64 <code>defconfig</code> with OP-TEE, KVM, EFI_ZBOOT, MEMTEST and no modules; <code>qcom/monaco-arduino-monza.dtb</code> with <code>qcom/monaco-el2.dtbo</code> applied</td></tr>
   </table>
   <p>
@@ -134,9 +129,8 @@ make flash-bootimage TZ_IMAGE=u-boot-spl</pre>
     the board DTB with symbols and applies the overlay with the kernel's
     <code>fdtoverlay</code>.
   </p>
-  <p>The pinned kernel carries these patches, not submitted yet:</p>
+  <p>These VENTUNO Q kernel fixes are not submitted yet, so mainline does not have them:</p>
   <ul>
-    <li>DSP (PAS) start without a resource table;</li>
     <li>audio recovery across an ADSP restart;</li>
     <li>fixes for booting with <code>maxcpus</code>;</li>
     <li>L1 PM Substates disabled on the PCIe0 root port link to the PI7C9X2G304
