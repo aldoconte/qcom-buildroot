@@ -15,6 +15,16 @@ QTI-signed `tz.mbn` here: the flash targets use `monaco/output/tz.mbn` when it
 exists and this file otherwise. BL2 loads BL31, OP-TEE and U-Boot from the FIP
 in the uefi partition; sign a new tz.mbn whenever the TF-A tree changes.
 
+## u-boot-spl.mbn
+
+With `TZ_IMAGE=u-boot-spl`, U-Boot SPL is the TZ image instead of BL2 and
+needs the same QTI signature: `make sign-spl` (run by `make tfa
+TZ_IMAGE=u-boot-spl` when `CASS_CAPABILITY` is set) signs it into
+`monaco/output/u-boot-spl.mbn`; without access to the signing service, place a
+QTI-signed `u-boot-spl.mbn` here. SPL loads BL31, OP-TEE and U-Boot from the
+FIT in the uefi partition, which only carries a qtestsign signature, so the
+signed SPL only has to change with the U-Boot SPL tree.
+
 ## Flash dependencies
 
 `flash-bootimage` and `flash-uki` write only the tz, uefi and efi partitions,
