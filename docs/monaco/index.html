@@ -36,7 +36,7 @@
     GMU and the Hexagon ADSP, CDSP and GPDSP0. The VENTUNO Q boots from eMMC; XBL and the
     rest of the boot firmware stay as they are on the board (the flash targets write only
     the tz, uefi and efi partitions). Everything after XBL is built from source: TF-A BL2
-    and BL31, OP-TEE OS, U-Boot, and Linux at EL2 with KVM, with a
+    (or U-Boot SPL) and BL31, OP-TEE OS, U-Boot, and Linux at EL2 with KVM, with a
     Buildroot initramfs inside a Unified Kernel Image. Linux starts the ADSP, CDSP and
     GPDSP0 through the OP-TEE PAS service.
   </p>

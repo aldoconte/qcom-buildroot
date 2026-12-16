@@ -149,6 +149,15 @@ make flash-uki
 <span class="cmt"># kernel-only iteration afterwards, no loader re-flash</span>
 make flash-uki</pre>
     <div class="step"><span class="num">6</span>
+      <span class="title">Or boot through U-Boot SPL <span class="hint">: TZ_IMAGE=u-boot-spl</span></span></div>
+<pre><span class="cmt"># SPL takes the place of BL2 and loads BL31, OP-TEE and U-Boot from a FIT;</span>
+<span class="cmt"># the signed SPL only changes with the U-Boot SPL tree</span>
+make -j$(nproc) TZ_IMAGE=u-boot-spl
+make sign-spl TZ_IMAGE=u-boot-spl SECTOOL=&lt;sectools&gt; QTI_SIGN_DIR=&lt;dir&gt; CASS_CAPABILITY=&lt;capability&gt; \
+     QTI_SIGN_SERVER_URL=&lt;url&gt; QTI_SIGN_SERVER_PORT=&lt;port&gt;
+<span class="cmt"># or a QTI-signed u-boot-spl.mbn in monaco/input/; pass the same TZ_IMAGE to the flash</span>
+make flash-bootimage TZ_IMAGE=u-boot-spl</pre>
+    <div class="step"><span class="num">7</span>
       <span class="title">Or flash a board in the LAVA lab <span class="hint">: device type monaco-arduino-monza</span></span></div>
 <pre><span class="cmt"># loader + kernel, then boot to the Buildroot shell</span>
 make flash-lava
@@ -184,7 +193,8 @@ make flash-uki       <span class="grn"># reflash the efi partition only, firmwar
   <p class="note">
     A new BL2 needs a new signature: <code>make tfa</code> drops
     <code>monaco/output/tz.mbn</code> and signs again when <code>CASS_CAPABILITY</code> is
-    set. The signed image is not public. The flash targets look for the firehose in
+    set (with <code>TZ_IMAGE=u-boot-spl</code>: <code>u-boot-spl.mbn</code>). The signed
+    images are not public. The flash targets look for the firehose in
     <code>monaco/input/</code> &rarr; Yocto deploy dir &rarr; <code>monaco/blobs/</code>.
     Run <code>make help</code> in <code>build/</code> for the full target list.
   </p>

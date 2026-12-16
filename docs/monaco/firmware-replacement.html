@@ -174,14 +174,14 @@
         <tr>
           <td class="stock">XBL (xbl, xbl_config)</td>
           <td class="el">EL3</td>
-          <td><span class="keep">unchanged</span>: loads BL2 from tz into pIMEM and <code>uefi.elf</code> from uefi to 0xaf000000</td>
+          <td><span class="keep">unchanged</span>: loads BL2 (or SPL) from tz into pIMEM and <code>uefi.elf</code> from uefi to 0xaf000000</td>
           <td class="el">EL3</td>
         </tr>
         <tr>
           <td class="stock">(none)</td>
           <td class="el"></td>
-          <td class="open">TF-A <code>BL2</code> (tz partition)</td>
-          <td class="el">EL3: loads BL31/32/33 from the FIP</td>
+          <td class="open">TF-A <code>BL2</code> (tz partition), or U-Boot SPL with <code>TZ_IMAGE=u-boot-spl</code></td>
+          <td class="el">EL3: loads BL31/32/33 from the FIP (BL2) or the FIT (SPL)</td>
         </tr>
         <tr>
           <td class="stock">QTEE (tz partition) monitor</td>
@@ -230,7 +230,7 @@
   <p class="note">
     PAS / PIL (authenticating and loading the ADSP, CDSP and GPDSP0 firmware) moves
     from QTEE into <strong>OP-TEE</strong>, not TF-A. XBL authenticates the TZ image
-    with the QTI authenticator even with secure boot disabled, so BL2 carries
+    with the QTI authenticator even with secure boot disabled, so BL2 (or SPL) carries
     a QTI signature and the SWIV segment XBL expects. The uefi image only needs a
     qtestsign test signature (MBN v6, image type aboot, qtestsign at a pinned
     revision).

@@ -1,4 +1,4 @@
-Security assets for the sign-bl2 target.
+Security assets for the sign-bl2 and sign-spl targets.
 
 swiv_build_utility.py
 ─────────────────────
@@ -27,5 +27,9 @@ sectools with QTI-REMOTE, the Monaco TZ security profile and a CASS capability
 come with a Qualcomm signing account; none of them is checked in here. Without
 them, place a QTI-signed tz.mbn in monaco/input/.
 
+sign-spl does the same for U-Boot SPL (TZ_IMAGE=u-boot-spl) into
+monaco/output/u-boot-spl.mbn.
+
     make tfa           # build BL2 and the FIP; signs BL2 if CASS_CAPABILITY is set
     make sign-bl2      # sign the already-built BL2 explicitly
+    make sign-spl      # sign the already-built U-Boot SPL explicitly

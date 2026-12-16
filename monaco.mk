@@ -13,7 +13,13 @@
 #                                goes in monaco/input/
 #     monaco/output/uefi.elf     FIP image (BL31 + OP-TEE + U-Boot)
 #
-# Boot sequence: XBL -> TF-A BL2 -> TF-A BL31 -> OP-TEE OS -> U-Boot -> Linux
+#   With TZ_IMAGE=u-boot-spl, U-Boot SPL takes the place of BL2:
+#     monaco/output/u-boot-spl.mbn  U-Boot SPL with a SWIV segment and a QTI
+#                                signature (sign-spl), or monaco/input/
+#     monaco/output/uefi.elf     FIT image (BL31 + OP-TEE + U-Boot)
+#
+# Boot sequence: XBL -> TF-A BL2 (or U-Boot SPL) -> TF-A BL31 -> OP-TEE OS
+#                -> U-Boot -> Linux
 # XBL loads BL2 from the tz partition into pIMEM and uefi.elf from the uefi
 # partition to DDR at 0xaf000000. BL31 runs natively, without QTISECLIB.
 # Linux runs at EL2 and starts the ADSP, CDSP and GPDSP0 through the OP-TEE
@@ -44,6 +50,9 @@
 #   qtestsign-fetch  Clone qtestsign (auto-invoked by tfa)
 #   sign-bl2       Add the SWIV segment to BL2 and sign it into tz.mbn (QTI
 #                  remote signing)
+#   u-boot-spl     Build U-Boot SPL (TZ_IMAGE=u-boot-spl, auto-invoked by tfa)
+#   sign-spl       Add the SWIV segment to U-Boot SPL and sign it into
+#                  u-boot-spl.mbn (QTI remote signing)
 #   linux          Build the kernel and the board DTB (base DTB + EL2 overlay)
 #   linux-defconfig Configure the kernel (auto-invoked by linux if needed)
 #   buildroot      Build the root filesystem (via common.mk)
@@ -70,6 +79,8 @@
 #   LINUX_DEFCONFIG       Kernel defconfig to apply (default: defconfig)
 #   U-BOOT_CONFIG         U-Boot defconfig (default: qcom_defconfig)
 #   U_BOOT_DEVICE_TREE    U-Boot device tree (default: qcom/monaco-arduino-monza)
+#   TZ_IMAGE              TZ image: bl2 (default) or u-boot-spl; pass the same
+#                         value to the build and the flash targets
 #   TF_A_FLAGS            Flags passed to the TF-A make invocation
 #   LINUX_CMDLINE         Kernel command line embedded in the UKI
 #   EFI_BIN_SIZE          Size of the generated FAT32 image (default: 512M)
@@ -142,6 +153,7 @@ BR2_PACKAGE_ALSA_UTILS_AMIXER   = y
 ################################################################################
 TF_A_PATH        ?= $(ROOT)/arm-trusted-firmware
 U-BOOT_PATH      ?= $(ROOT)/u-boot
+U-BOOT-SPL_PATH  ?= $(ROOT)/u-boot-spl
 LINUX_PATH       ?= $(ROOT)/linux
 
 include common.mk
@@ -166,7 +178,8 @@ export PATH := $(shell echo "$$PATH" | tr ':' '\n' | grep -v ' ' | tr '\n' ':' |
 
 all: optee-os u-boot tfa linux buildroot uki
 
-clean: tfa-clean optee-os-clean u-boot-clean linux-clean buildroot-clean
+clean: tfa-clean optee-os-clean u-boot-clean linux-clean buildroot-clean \
+	$(if $(filter u-boot-spl,$(TZ_IMAGE)),u-boot-spl-clean)
 
 .PHONY: help
 help:
@@ -192,6 +205,8 @@ help:
 	@echo "  tfa            Build TF-A FIP + BL2, wrap the FIP into uefi.elf, sign BL2 into tz.mbn"
 	@echo "  qtestsign-fetch  Clone qtestsign (signs uefi.elf, auto-invoked by tfa)"
 	@echo "  sign-bl2       Add the SWIV segment to BL2 and sign it into tz.mbn (QTI remote signing)"
+	@echo "  u-boot-spl     Build U-Boot SPL (TZ_IMAGE=u-boot-spl, auto-invoked by tfa)"
+	@echo "  sign-spl       Add the SWIV segment to U-Boot SPL and sign it into u-boot-spl.mbn"
 	@echo "  linux          Build the kernel + the board DTB (runs linux-defconfig if .config is absent)"
 	@echo "  linux-defconfig  Apply \$$(LINUX_DEFCONFIG) and the monaco config (TEE/OP-TEE/PAS/KVM, MODULES=n)"
 	@echo "  buildroot      Build the root filesystem"
@@ -241,6 +256,7 @@ help:
 	@echo "  LINUX_DEFCONFIG       Kernel defconfig                    (default: defconfig)"
 	@echo "  U-BOOT_CONFIG         U-Boot defconfig                    (default: qcom_defconfig)"
 	@echo "  U_BOOT_DEVICE_TREE    U-Boot device tree                  (default: qcom/monaco-arduino-monza)"
+	@echo "  TZ_IMAGE              TZ image: bl2 or u-boot-spl         (default: bl2; same value for build and flash)"
 	@echo "  TF_A_FLAGS            Flags for TF-A make                 (default: PLAT=monza SPD=opteed)"
 	@echo "  LINUX_CMDLINE         Kernel command line in UKI          (default: root=/dev/ram0 rw console=ttyMSM0 ...)"
 	@echo "  EFI_BIN_SIZE          Size of the FAT32 image             (default: 512M)"
@@ -280,20 +296,75 @@ u-boot-clean:
 	$(U-BOOT_EXPORTS) $(MAKE) -C $(U-BOOT_PATH) clean
 
 ################################################################################
-# ARM Trusted Firmware
+# U-Boot SPL (TZ_IMAGE=u-boot-spl)
 #
-# Build order:  optee-os -> u-boot -> tfa (BL32=tee-raw.bin, BL33=u-boot.bin)
+# SPL is the TZ image in place of TF-A BL2: XBL starts it at EL3 at TZ_ENTRY
+# in system IMEM. SPL loads BL31, OP-TEE and U-Boot from the FIT that XBL has
+# loaded from the uefi partition (see tfa), then starts BL31.
+# spl/u-boot-spl.elf is SPL with its device tree, wrapped as an ELF for XBL.
+#
+# SPL builds in its own U-Boot tree ($(U-BOOT-SPL_PATH)): U-Boot builds in
+# its source tree, and a tree with a .config refuses a second build with O=.
 #
 # Generates:
-#   monaco/output/tz.mbn    BL2 built by TF-A and signed into tz.mbn by sign-bl2
-#                          (QTI remote signing). Without CASS_CAPABILITY tfa
-#                          leaves it out; the flash targets then take
-#                          monaco/input/tz.mbn.
-#   monaco/output/uefi.elf  FIP ELF (BL31 + OP-TEE OS + U-Boot) at 0xaf000000,
-#                          with a qtestsign MBN v6 test signature. Linked
-#                          here rather than by TF-A's generate_fip_elf.sh,
-#                          which clones qtestsign unpinned.
+#   monaco/output/u-boot-spl.elf  SPL, the TZ image before signing
 ################################################################################
+U-BOOT-SPL_CONFIG ?= qcom_monaco_spl_defconfig
+# TF-A BL2_BASE (plat/qti/hoya/monaco/monza/inc/platform_def.h); the SPL
+# defconfig sets the same CONFIG_SPL_TEXT_BASE.
+TZ_ENTRY           = 0x14680000
+SPL_ELF            = $(CURDIR)/monaco/output/u-boot-spl.elf
+
+.PHONY: u-boot-spl u-boot-spl-clean
+
+u-boot-spl:
+	$(U-BOOT_EXPORTS) $(MAKE) -C $(U-BOOT-SPL_PATH) $(U-BOOT-SPL_CONFIG)
+	$(U-BOOT_EXPORTS) $(MAKE) -C $(U-BOOT-SPL_PATH) -j$(shell nproc) \
+		spl/u-boot-spl.elf
+	$(AARCH64_CROSS_COMPILE)readelf -h $(U-BOOT-SPL_PATH)/spl/u-boot-spl.elf | \
+		grep -q 'Entry point address: *$(TZ_ENTRY)$$' || \
+		{ echo "ERROR: u-boot-spl.elf does not start at $(TZ_ENTRY)"; exit 1; }
+	@mkdir -p $(CURDIR)/monaco/output
+	cp $(U-BOOT-SPL_PATH)/spl/u-boot-spl.elf $(SPL_ELF)
+
+u-boot-spl-clean:
+	$(U-BOOT_EXPORTS) $(MAKE) -C $(U-BOOT-SPL_PATH) clean
+
+################################################################################
+# ARM Trusted Firmware
+#
+# TZ_IMAGE selects the TZ image, the stage XBL starts from the tz partition:
+#   bl2         TF-A BL2 (default). BL2 loads BL31, OP-TEE and U-Boot from the
+#               FIP in the uefi partition.
+#   u-boot-spl  U-Boot SPL. XBL loads the uefi partition, a FIT with the same
+#               three images (monaco/uefi.its), to FIP_LOAD_ADDR; SPL loads
+#               them from there and starts BL31 with the interface BL2 uses,
+#               so TF-A builds only BL31.
+# Pass the same TZ_IMAGE to the build and the flash targets.
+#
+# Build order:  optee-os -> u-boot [-> u-boot-spl] -> tfa
+#               (BL32=tee-raw.bin, BL33=u-boot.bin)
+#
+# Generates:
+#   monaco/output/tz.mbn    TZ_IMAGE=bl2: BL2 built by TF-A and signed into
+#                          tz.mbn by sign-bl2 (QTI remote signing). Without
+#                          CASS_CAPABILITY tfa leaves it out; the flash
+#                          targets then take monaco/input/tz.mbn.
+#   monaco/output/u-boot-spl.mbn
+#                          TZ_IMAGE=u-boot-spl: U-Boot SPL signed by sign-spl,
+#                          or else monaco/input/u-boot-spl.mbn.
+#   monaco/output/uefi.elf  The FIP (bl2) or the FIT (u-boot-spl) with BL31 +
+#                          OP-TEE OS + U-Boot, in an ELF at 0xaf000000 with a
+#                          qtestsign MBN v6 test signature. Linked here rather
+#                          than by TF-A's generate_fip_elf.sh, which clones
+#                          qtestsign unpinned. uefi.elf.tz-image records the
+#                          TZ_IMAGE it was built for.
+################################################################################
+TZ_IMAGE     ?= bl2
+ifeq ($(filter bl2 u-boot-spl,$(TZ_IMAGE)),)
+$(error TZ_IMAGE must be bl2 or u-boot-spl)
+endif
+
 TF_A_EXPORTS  = CROSS_COMPILE="$(AARCH64_CROSS_COMPILE)"
 TF_A_FLAGS   ?= PLAT=monza SPD=opteed
 FIP_LOAD_ADDR = 0xaf000000
@@ -303,6 +374,7 @@ UEFI_PART_SIZE = 5242880
 BL32_BIN      = $(OPTEE_OS_PATH)/out/arm/core/tee-raw.bin
 BL33_BIN      = $(U-BOOT_PATH)/u-boot.bin
 BL2_ELF       = $(TF_A_PATH)/build/monza/release/bl2/bl2.elf
+BL31_BIN      = $(TF_A_PATH)/build/monza/release/bl31.bin
 FIP_BIN       = $(TF_A_PATH)/build/monza/release/fip.bin
 
 # sectools with QTI remote signing (QTI-REMOTE) comes with the Qualcomm
@@ -310,10 +382,11 @@ FIP_BIN       = $(TF_A_PATH)/build/monza/release/fip.bin
 SECTOOL      ?= sectools
 
 # XBL authenticates the TZ image with the QTI authenticator even with secure
-# boot disabled, so BL2 needs a QTI signature; a qtestsign signature is not
-# accepted. The security profile, the capability and the signing server come
-# with a Qualcomm signing account; none of them is needed to build.
-
+# boot disabled, so BL2 or SPL needs a QTI signature; a qtestsign signature is
+# not accepted. The security profile, the capability and the signing server
+# come with a Qualcomm signing account; none of them is needed to build.
+# QTI_SIGN_FLAGS stays empty: Monaco signs with the default signature format
+# (unlike the RSA-only QCS615). Pass extra sectools flags on the command line.
 QTI_SIGN_DIR         ?=
 TZ_PROFILE           ?= $(QTI_SIGN_DIR)/monaco_security_profile.xml
 CASS_CAPABILITY      ?=
@@ -321,36 +394,46 @@ QTI_SIGN_SERVER_URL  ?=
 QTI_SIGN_SERVER_PORT ?=
 QTI_SIGN_FLAGS        =
 
-.PHONY: tfa tfa-clean sign-bl2 qtestsign-fetch
+.PHONY: tfa tfa-clean sign-bl2 sign-spl qtestsign-fetch
 
 # XBL expects a SWIV segment in the Monaco TZ image, at a fixed pIMEM address.
 # swiv_build_utility.py adds it; this copy has the "monaco" case, which the
 # lemans/security one lacks.
 SWIV_SCRIPT          ?= $(CURDIR)/monaco/security/swiv_build_utility.py
 
-# sign-bl2: add the SWIV segment to the freshly built BL2, sign it into tz.mbn
-# through the QTI remote signing service (CASS), then validate it.
-sign-bl2:
-	@[ -n "$(CASS_CAPABILITY)" ] || { echo "sign-bl2: set CASS_CAPABILITY"; exit 1; }
-	@[ -n "$(QTI_SIGN_SERVER_URL)" ] || { echo "sign-bl2: set QTI_SIGN_SERVER_URL"; exit 1; }
-	@[ -n "$(QTI_SIGN_SERVER_PORT)" ] || { echo "sign-bl2: set QTI_SIGN_SERVER_PORT"; exit 1; }
-	@test -f "$(TZ_PROFILE)" || { echo "sign-bl2: $(TZ_PROFILE) not found: set QTI_SIGN_DIR or TZ_PROFILE"; exit 1; }
-	@test -f $(BL2_ELF) || { echo "sign-bl2: $(BL2_ELF) not found: run 'make tfa' first"; exit 1; }
+# sign-tz <TZ image ELF> <signed image>: add the SWIV segment to the TZ image,
+# sign it into monaco/output/<signed image> through the QTI remote signing
+# service (CASS), then validate it.
+define sign-tz
+	@[ -n "$(CASS_CAPABILITY)" ] || { echo "$@: set CASS_CAPABILITY"; exit 1; }
+	@[ -n "$(QTI_SIGN_SERVER_URL)" ] || { echo "$@: set QTI_SIGN_SERVER_URL"; exit 1; }
+	@[ -n "$(QTI_SIGN_SERVER_PORT)" ] || { echo "$@: set QTI_SIGN_SERVER_PORT"; exit 1; }
+	@test -f "$(TZ_PROFILE)" || { echo "$@: $(TZ_PROFILE) not found: set QTI_SIGN_DIR or TZ_PROFILE"; exit 1; }
+	@test -f $(1) || { echo "$@: $(1) not found: build it first"; exit 1; }
 	@mkdir -p $(CURDIR)/monaco/output
-	python3 $(SWIV_SCRIPT) $(CURDIR)/monaco/output/bl2-swiv.elf $(BL2_ELF) monaco
-	$(SECTOOL) secure-image $(CURDIR)/monaco/output/bl2-swiv.elf \
-		--outfile $(CURDIR)/monaco/output/tz.mbn.tmp \
+	python3 $(SWIV_SCRIPT) $(CURDIR)/monaco/output/tz-swiv.elf $(1) monaco
+	$(SECTOOL) secure-image $(CURDIR)/monaco/output/tz-swiv.elf \
+		--outfile $(CURDIR)/monaco/output/$(2).tmp \
 		--image-id TZ \
 		--security-profile $(TZ_PROFILE) \
 		--qti --sign --signing-mode QTI-REMOTE $(QTI_SIGN_FLAGS) \
 		--cass-capability $(CASS_CAPABILITY) \
 		--qti-remote-signing-server-url $(QTI_SIGN_SERVER_URL) \
 		--qti-remote-signing-server-port $(QTI_SIGN_SERVER_PORT)
-	$(SECTOOL) secure-image $(CURDIR)/monaco/output/tz.mbn.tmp --validate --qti \
+	$(SECTOOL) secure-image $(CURDIR)/monaco/output/$(2).tmp --validate --qti \
 		--image-id TZ --security-profile $(TZ_PROFILE)
-	mv $(CURDIR)/monaco/output/tz.mbn.tmp $(CURDIR)/monaco/output/tz.mbn
-	rm -f $(CURDIR)/monaco/output/bl2-swiv.elf
-	@echo "Signed BL2 -> monaco/output/tz.mbn (QTI remote signing)"
+	mv $(CURDIR)/monaco/output/$(2).tmp $(CURDIR)/monaco/output/$(2)
+	rm -f $(CURDIR)/monaco/output/tz-swiv.elf
+	@echo "Signed $(notdir $(1)) -> monaco/output/$(2) (QTI remote signing)"
+endef
+
+# sign-bl2: sign the freshly built BL2 into tz.mbn.
+sign-bl2:
+	$(call sign-tz,$(BL2_ELF),tz.mbn)
+
+# sign-spl: sign the freshly built U-Boot SPL into u-boot-spl.mbn.
+sign-spl:
+	$(call sign-tz,$(SPL_ELF),u-boot-spl.mbn)
 
 # qtestsign: test-signs uefi.elf (MBN v6, image type aboot); no secrets.
 QTESTSIGN_PATH ?= $(ROOT)/qtestsign
@@ -364,23 +447,26 @@ qtestsign-fetch:
 		git -C $(QTESTSIGN_PATH) fetch -q $(QTESTSIGN_REPO)
 	git -C $(QTESTSIGN_PATH) checkout -q $(QTESTSIGN_REV)
 
-tfa: optee-os u-boot qtestsign-fetch
-	$(TF_A_EXPORTS) $(MAKE) -C $(TF_A_PATH) -j$(shell nproc) $(TF_A_FLAGS) \
-		BL32=$(BL32_BIN) \
-		BL33=$(BL33_BIN) \
-		fip all
+# sign-if-cass <sign target> <signed image>: run the sign target when
+# CASS_CAPABILITY is set; a signed image from an earlier build no longer
+# matches this one, so it is removed first.
+define sign-if-cass
 	@mkdir -p $(CURDIR)/monaco/output
-	@# A tz.mbn signed from an earlier BL2 no longer matches this build.
-	rm -f $(CURDIR)/monaco/output/tz.mbn
+	rm -f $(CURDIR)/monaco/output/$(2)
 	@if [ -n "$(CASS_CAPABILITY)" ]; then \
-		$(MAKE) --no-print-directory sign-bl2; \
+		$(MAKE) --no-print-directory $(1); \
 	else \
-		echo "NOTE: CASS_CAPABILITY is not set, so BL2 is not signed: run 'make sign-bl2'"; \
-		echo "      or place a QTI-signed tz.mbn in monaco/input/"; \
+		echo "NOTE: CASS_CAPABILITY is not set, so $(TZ_IMAGE) is not signed: run 'make $(1)'"; \
+		echo "      or place a QTI-signed $(2) in monaco/input/"; \
 	fi
+endef
+
+# wrap-uefi <image>: wrap the FIP or the FIT in an ELF at FIP_LOAD_ADDR,
+# test-sign it into monaco/output/uefi.elf and record TZ_IMAGE.
+define wrap-uefi
 	rm -rf $(FIP_WORK) && mkdir -p $(FIP_WORK)
 	$(AARCH64_CROSS_COMPILE)objcopy -I binary -B aarch64 -O elf64-littleaarch64 \
-		$(FIP_BIN) $(FIP_WORK)/fip.o
+		$(1) $(FIP_WORK)/fip.o
 	$(AARCH64_CROSS_COMPILE)ld $(FIP_WORK)/fip.o -o $(FIP_WORK)/fip_unsigned.elf -EL \
 		-T $(TF_A_PATH)/tools/qti/fip-elf.lds \
 		--defsym=ELFENTRY=$(FIP_LOAD_ADDR) -Ttext=$(FIP_LOAD_ADDR)
@@ -389,6 +475,41 @@ tfa: optee-os u-boot qtestsign-fetch
 	rm -rf $(FIP_WORK)
 	@[ $$(stat -c %s $(CURDIR)/monaco/output/uefi.elf) -le $(UEFI_PART_SIZE) ] || \
 		{ echo "ERROR: uefi.elf does not fit in the uefi partition"; exit 1; }
+	echo $(TZ_IMAGE) > $(CURDIR)/monaco/output/uefi.elf.tz-image
+endef
+
+ifeq ($(TZ_IMAGE),bl2)
+tfa: optee-os u-boot qtestsign-fetch
+	$(TF_A_EXPORTS) $(MAKE) -C $(TF_A_PATH) -j$(shell nproc) $(TF_A_FLAGS) \
+		BL32=$(BL32_BIN) \
+		BL33=$(BL33_BIN) \
+		fip all
+	$(call sign-if-cass,sign-bl2,tz.mbn)
+	$(call wrap-uefi,$(FIP_BIN))
+else
+# The FIT stores its images after the FIT structure (mkimage -E), so SPL only
+# copies the structure into its early malloc pool. SPL copies U-Boot to
+# 0xaf400000 while it still reads the FIT at FIP_LOAD_ADDR, so the FIT must
+# stay below that address (FIT_MAX_SIZE), and SPL must read it there.
+UEFI_ITS     = $(CURDIR)/monaco/uefi.its
+UEFI_WORK    = $(CURDIR)/monaco/output/.uefi
+FIT_MAX_SIZE = 0x400000
+MKIMAGE      = $(U-BOOT_PATH)/tools/mkimage
+
+tfa: optee-os u-boot u-boot-spl qtestsign-fetch
+	$(TF_A_EXPORTS) $(MAKE) -C $(TF_A_PATH) -j$(shell nproc) $(TF_A_FLAGS) bl31
+	$(call sign-if-cass,sign-spl,u-boot-spl.mbn)
+	grep -qx 'CONFIG_SPL_LOAD_FIT_ADDRESS=$(FIP_LOAD_ADDR)' $(U-BOOT-SPL_PATH)/.config || \
+		{ echo "ERROR: SPL does not read the FIT at $(FIP_LOAD_ADDR)"; exit 1; }
+	rm -rf $(UEFI_WORK) && mkdir -p $(UEFI_WORK)
+	cp $(UEFI_ITS) $(BL31_BIN) $(BL32_BIN) $(BL33_BIN) $(UEFI_WORK)/
+	cd $(UEFI_WORK) && $(MKIMAGE) -E -B 0x1000 -f uefi.its uefi.itb
+	$(MKIMAGE) -l $(UEFI_WORK)/uefi.itb
+	@[ $$(stat -c %s $(UEFI_WORK)/uefi.itb) -le $$(($(FIT_MAX_SIZE))) ] || \
+		{ echo "ERROR: uefi.itb is larger than $(FIT_MAX_SIZE) bytes"; exit 1; }
+	$(call wrap-uefi,$(UEFI_WORK)/uefi.itb)
+	rm -rf $(UEFI_WORK)
+endif
 
 tfa-clean:
 	$(TF_A_EXPORTS) $(MAKE) -C $(TF_A_PATH) $(TF_A_FLAGS) clean
@@ -537,15 +658,17 @@ uki-clean:
 ################################################################################
 # Loader image (tz.mbn + uefi.elf)
 #
-# Builds the FIP (uefi.elf) via optee-os -> u-boot -> tfa. The tfa target
-# builds the BL2 and, with CASS_CAPABILITY set, signs it into tz.mbn.
+# Builds uefi.elf via optee-os -> u-boot -> tfa. The tfa target builds the
+# BL2 (or, with TZ_IMAGE=u-boot-spl, U-Boot SPL and BL31) and, with
+# CASS_CAPABILITY set, signs the TZ image into tz.mbn (or u-boot-spl.mbn).
 ################################################################################
 .PHONY: bootimage bootimage-clean
 
 bootimage: optee-os u-boot tfa
 
 bootimage-clean: tfa-clean optee-os-clean u-boot-clean
-	rm -f monaco/output/tz.mbn monaco/output/uefi.elf
+	rm -f monaco/output/tz.mbn monaco/output/u-boot-spl.mbn monaco/output/uefi.elf \
+	      monaco/output/uefi.elf.tz-image
 
 ################################################################################
 # Flash helpers
@@ -558,11 +681,12 @@ bootimage-clean: tfa-clean optee-os-clean u-boot-clean
 # monaco/blobs/ ('make fetch-blobs'), copy it next to the build outputs in
 # monaco/output/ and run qdl there with the board in EDL:
 #
-#   flash-bootimage   Writes tz.mbn to tz_a and tz_b and uefi.elf to uefi_a
-#                  and uefi_b, so the boot chain cannot fall back to the
-#                  stock images. Requires monaco/output/uefi.elf ('make
-#                  bootimage') and a tz.mbn, from monaco/output/ (sign-bl2)
-#                  or else monaco/input/.
+#   flash-bootimage   Writes the signed TZ image to tz_a and tz_b and
+#                  uefi.elf to uefi_a and uefi_b, so the boot chain cannot
+#                  fall back to the stock images. Requires
+#                  monaco/output/uefi.elf ('make bootimage', with the same
+#                  TZ_IMAGE) and a tz.mbn (or u-boot-spl.mbn), from
+#                  monaco/output/ (sign-bl2, sign-spl) or else monaco/input/.
 #
 #   flash-uki      Writes efi.bin to the efi partition. Requires
 #                  monaco/output/efi.bin; run 'make uki' first. Kernel-only
@@ -578,7 +702,11 @@ bootimage-clean: tfa-clean optee-os-clean u-boot-clean
 ################################################################################
 FIREHOSE    = prog_firehose_ddr.elf
 QDL_STORAGE = emmc
-TZ_MBN      = $(firstword $(wildcard $(CURDIR)/monaco/output/tz.mbn $(CURDIR)/monaco/input/tz.mbn))
+# The signed TZ image: tz.mbn (BL2) or u-boot-spl.mbn (SPL), from
+# monaco/output/ (sign-bl2, sign-spl) or else monaco/input/.
+TZ_MBN_NAME = $(if $(filter bl2,$(TZ_IMAGE)),tz.mbn,u-boot-spl.mbn)
+TZ_SIGN     = $(if $(filter bl2,$(TZ_IMAGE)),sign-bl2,sign-spl)
+TZ_MBN      = $(firstword $(wildcard $(CURDIR)/monaco/output/$(TZ_MBN_NAME) $(CURDIR)/monaco/input/$(TZ_MBN_NAME)))
 
 FLASH_BOOTIMAGE_FILES = $(FIREHOSE)
 FLASH_UKI_FILES       = $(FIREHOSE)
@@ -609,9 +737,13 @@ define check-bootimage
 		echo "       Run 'make bootimage' first to build the boot chain."; \
 		exit 1; \
 	fi
+	@[ "$$(cat $(CURDIR)/monaco/output/uefi.elf.tz-image 2>/dev/null)" = $(TZ_IMAGE) ] || { \
+		echo "ERROR: monaco/output/uefi.elf was not built for TZ_IMAGE=$(TZ_IMAGE)"; \
+		echo "       Run 'make bootimage TZ_IMAGE=$(TZ_IMAGE)' first."; \
+		exit 1; }
 	@if [ -z "$(TZ_MBN)" ]; then \
-		echo "ERROR: no tz.mbn in monaco/output/ or monaco/input/"; \
-		echo "       Run 'make sign-bl2' or place a QTI-signed tz.mbn in monaco/input/."; \
+		echo "ERROR: no $(TZ_MBN_NAME) in monaco/output/ or monaco/input/"; \
+		echo "       Run 'make $(TZ_SIGN)' or place a QTI-signed $(TZ_MBN_NAME) in monaco/input/."; \
 		exit 1; \
 	fi
 endef
@@ -629,11 +761,9 @@ endef
 flash-bootimage:
 	$(check-bootimage)
 	$(call resolve-files,$(FLASH_BOOTIMAGE_FILES),$(CURDIR)/monaco/output)
-	@# A link, not a copy, so a later input/tz.mbn is not shadowed by this one.
-	@[ "$(TZ_MBN)" = "$(CURDIR)/monaco/output/tz.mbn" ] || ln -sf $(TZ_MBN) $(CURDIR)/monaco/output/tz.mbn
 	cd $(CURDIR)/monaco/output && \
 		qdl --debug --storage $(QDL_STORAGE) $(FIREHOSE) \
-			write tz_a tz.mbn write tz_b tz.mbn \
+			write tz_a $(TZ_MBN) write tz_b $(TZ_MBN) \
 			write uefi_a uefi.elf write uefi_b uefi.elf
 
 flash-uki:

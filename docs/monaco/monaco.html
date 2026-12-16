@@ -516,6 +516,9 @@
     <div class="card" onclick="goTo('s-boot')" style="cursor:pointer;padding:12px 14px">
       <h3 style="font-size:13px;margin-bottom:3px">Boot Chain</h3>
     </div>
+    <div class="card" onclick="goTo('s-spl')" style="cursor:pointer;padding:12px 14px">
+      <h3 style="font-size:13px;margin-bottom:3px">U-Boot SPL</h3>
+    </div>
     <div class="card" onclick="goTo('s-components')" style="cursor:pointer;padding:12px 14px">
       <h3 style="font-size:13px;margin-bottom:3px">Components</h3>
     </div>
@@ -553,9 +556,9 @@
     <div class="card">
       <h3>Software Stack</h3>
       <ul>
-        <li><span>TF-A monza (BL2 + FIP)</span></li>
+        <li><span>TF-A monza (BL2 + FIP, or BL31 for SPL)</span></li>
         <li><span>OP-TEE OS qcom-monaco (BL32)</span></li>
-        <li><span>U-Boot (BL33 / UEFI)</span></li>
+        <li><span>U-Boot (BL33 / UEFI), optionally U-Boot SPL</span></li>
         <li><span>Linux/KVM (EL2) + Buildroot initramfs</span></li>
         <li><span>Packaged as a Unified Kernel Image</span></li>
       </ul>
@@ -595,7 +598,7 @@
     <div class="card">
       <h3>Key Directories</h3>
       <ul>
-        <li><span><code style="color:var(--green)">monaco/input/</code>: a QTI-signed tz.mbn, the firehose</span></li>
+        <li><span><code style="color:var(--green)">monaco/input/</code>: a QTI-signed tz.mbn or u-boot-spl.mbn, the firehose</span></li>
         <li><span><code style="color:var(--green)">monaco/output/</code>: generated artifacts</span></li>
         <li><span><code style="color:var(--green)">monaco/blobs/</code>: fetched firehose, eMMC layout, firmware</span></li>
         <li><span><code style="color:var(--purple)">monaco/overlay/</code>: init scripts + staged firmware and DSP runtime</span></li>
@@ -630,14 +633,14 @@
     <thead><tr><th style="width:26%">Target</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td><code>all</code></td><td class="muted">optee-os, u-boot, tfa, linux, buildroot, uki</td></tr>
-      <tr><td><code>bootimage</code></td><td class="muted">uefi.elf (FIP) and, with <code>CASS_CAPABILITY</code> set, tz.mbn</td></tr>
-      <tr><td><code>tfa</code></td><td class="muted">TF-A BL2 + FIP, uefi.elf; runs <code>sign-bl2</code> when it can</td></tr>
-      <tr><td><code>sign-bl2</code></td><td class="muted">SWIV segment + QTI remote signing of BL2 into tz.mbn (sectools from the Qualcomm signing package)</td></tr>
-      <tr><td><code>optee-os</code>, <code>u-boot</code>, <code>linux</code>, <code>linux-defconfig</code>, <code>buildroot</code></td><td class="muted">the components</td></tr>
+      <tr><td><code>bootimage</code></td><td class="muted">uefi.elf (FIP, or FIT with <code>TZ_IMAGE=u-boot-spl</code>) and, with <code>CASS_CAPABILITY</code> set, the signed TZ image</td></tr>
+      <tr><td><code>tfa</code></td><td class="muted">TF-A BL2 + FIP (or BL31 + FIT for SPL), uefi.elf; runs <code>sign-bl2</code> / <code>sign-spl</code> when it can</td></tr>
+      <tr><td><code>sign-bl2</code>, <code>sign-spl</code></td><td class="muted">SWIV segment + QTI remote signing of BL2 into tz.mbn, or of U-Boot SPL into u-boot-spl.mbn (sectools from the Qualcomm signing package)</td></tr>
+      <tr><td><code>optee-os</code>, <code>u-boot</code>, <code>u-boot-spl</code>, <code>linux</code>, <code>linux-defconfig</code>, <code>buildroot</code></td><td class="muted">the components</td></tr>
       <tr><td><code>uki</code></td><td class="muted">efi.bin: UKI with kernel, DTB, initramfs and command line</td></tr>
       <tr><td><code>verify-blobs</code></td><td class="muted">check the staged DSP/GPU firmware and FastRPC runtime against <code>monaco/dsp-firmware.sha256</code></td></tr>
       <tr><td><code>fetch-blobs</code></td><td class="muted">the eMMC firehose from the QCS8300 boot binaries 00154 + the qcom-ptool eMMC layout into monaco/blobs/</td></tr>
-      <tr><td><code>flash-bootimage</code></td><td class="muted">qdl by partition name: tz.mbn to tz_a/tz_b, uefi.elf to uefi_a/uefi_b</td></tr>
+      <tr><td><code>flash-bootimage</code></td><td class="muted">qdl by partition name: the signed TZ image to tz_a/tz_b, uefi.elf to uefi_a/uefi_b</td></tr>
       <tr><td><code>flash-uki</code></td><td class="muted">qdl the efi partition (efi.bin) only</td></tr>
       <tr><td><code>yocto</code> / <code>flash-yocto</code></td><td class="muted">build / flash the reference meta-qcom-arduino <code>ventuno-q</code> image</td></tr>
       <tr><td><code>flash-lava</code></td><td class="muted">flash-bootimage + flash-uki on a LAVA lab board</td></tr>
@@ -690,7 +693,7 @@
       <ul>
         <li><span>qdl --storage emmc prog_firehose_ddr.elf write tz_a/tz_b &lt;tz.mbn&gt; write uefi_a/uefi_b uefi.elf</span></li>
         <li><span>Writes both slots of tz and uefi; the partition table, XBL and the rest of the eMMC stay as they are</span></li>
-        <li><span>tz.mbn from monaco/output/ (sign-bl2) or monaco/input/</span></li>
+        <li><span>tz.mbn (or u-boot-spl.mbn) from monaco/output/ (sign-bl2, sign-spl) or monaco/input/; uefi.elf must be built for the same <code>TZ_IMAGE</code></span></li>
       </ul>
     </div>
     <div class="card">
@@ -763,6 +766,28 @@
   </p>
 </section>
 
+<section id="s-spl" data-sec data-sec-title="U-Boot SPL">
+  <h2>U-Boot SPL as the TZ image</h2>
+  <div class="card-grid cols2" style="max-width:900px">
+    <div class="card">
+      <h3>TZ_IMAGE=u-boot-spl</h3>
+      <ul>
+        <li><span>U-Boot SPL (<code>qcom_monaco_spl_defconfig</code>, its own <code>u-boot-spl</code> tree) takes the place of BL2 in the tz partitions</span></li>
+        <li><span>The uefi partition holds a FIT (<code>monaco/uefi.its</code>) with BL31, OP-TEE and U-Boot at their BL31/BL32/BL33 addresses; XBL loads it to 0xaf000000</span></li>
+        <li><span>SPL starts BL31 with the interface BL2 uses, so TF-A builds only BL31</span></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Why</h3>
+      <ul>
+        <li><span>The FIT only carries a qtestsign signature: the QTI-signed SPL only has to change with the U-Boot SPL tree</span></li>
+        <li><span>TF-A, OP-TEE and U-Boot can be updated without a new QTI signature</span></li>
+        <li><span>Pass the same <code>TZ_IMAGE</code> to the build and the flash targets; flash-bootimage checks <code>uefi.elf.tz-image</code></span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
 <section id="s-components" data-sec data-sec-title="Components">
   <h2>Components</h2>
   <div class="card-grid cols2" style="max-width:960px">
@@ -787,6 +812,7 @@
       <ul>
         <li><span>qcom_defconfig + tfa-optee.config + arduino-ventuno-q.config</span></li>
         <li><span>DEVICE_TREE=qcom/monaco-arduino-monza</span></li>
+        <li><span>SPL: qcom_monaco_spl_defconfig, entry at 0x14680000 (the TF-A BL2_BASE)</span></li>
       </ul>
     </div>
     <div class="card">
@@ -822,7 +848,7 @@
       <tr><td>Linux</td><td><code>torvalds/linux</code> <code>292ac9b693fa</code> (v7.4-rc6)</td></tr>
       <tr><td>TF-A</td><td><code>EmbeddedAndroid/arm-trusted-firmware</code> <code>73d0095d7489</code> (branch qcom/monaco)</td></tr>
       <tr><td>OP-TEE OS</td><td><code>OP-TEE/optee_os</code> <code>1a4e65721e22</code> (master)</td></tr>
-      <tr><td>U-Boot</td><td><code>EmbeddedAndroid/u-boot</code> <code>952c17fd38a8</code> (branch monza)</td></tr>
+      <tr><td>U-Boot, U-Boot SPL</td><td><code>EmbeddedAndroid/u-boot</code> <code>952c17fd38a8</code> (branch monza)</td></tr>
       <tr><td>OP-TEE client, xtest</td><td>OP-TEE/optee_client, optee_test (pinned in the board manifest)</td></tr>
       <tr><td>Buildroot</td><td><code>buildroot/buildroot</code> (tag 2025.05, manifests/common.xml)</td></tr>
     </tbody>
@@ -842,7 +868,7 @@
       <h3>Build</h3>
       <ul>
         <li><span><code>make toolchains &amp;&amp; make fetch-blobs &amp;&amp; make</code></span></li>
-        <li><span><code>make sign-bl2</code> (or a signed tz.mbn in monaco/input/)</span></li>
+        <li><span><code>make sign-bl2</code> (or a signed tz.mbn in monaco/input/); with <code>TZ_IMAGE=u-boot-spl</code>: <code>make sign-spl</code></span></li>
       </ul>
     </div>
     <div class="card">
